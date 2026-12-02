@@ -58,7 +58,8 @@ public class PaymentConcurrencyL1Test {
     
     @Container 
     @ServiceConnection 
-    private static final PostgreSQLContainer<?> postgresContainer = new PostgreSQLContainer<>("postgres:16-alpine");
+    private static final PostgreSQLContainer<?> postgresContainer = 
+    new PostgreSQLContainer<>("postgres:16-alpine");
 
     @Autowired
     private paymentService paymentService;

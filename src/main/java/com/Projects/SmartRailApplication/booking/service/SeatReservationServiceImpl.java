@@ -34,7 +34,17 @@ public class SeatReservationServiceImpl implements SeatReservationService{
     
 
     @Transactional 
-    public ReservationResponse reserveSeat(ReservationRequest request){
+    public ReservationResponse reserveSeat(Long userId,ReservationRequest request){
+
+        BookingSeat bookingSeat = bookingseatRepository.findById(request.bookingSeatId()).orElseThrow(
+            ()->new ResourceNotFoundException("Booking seat not found with ID: " + request.bookingSeatId()));
+
+        Booking booking = bookingRepository.findById(bookingSeat.getBookingId().getId())
+                .orElseThrow(() -> new ResourceNotFoundException("Booking not found with ID: " + bookingSeat.getBookingId().getId()));
+
+        if (!booking.getUser().getId().equals(userId)) {
+            throw new BusinessRuleViolationException("Booking does not belong to the authenticated user");
+        }
 
         if(request.journeyDate() ==null ||
             request.fromStopSequence() == null || 
@@ -43,8 +53,7 @@ public class SeatReservationServiceImpl implements SeatReservationService{
                 throw new IllegalArgumentException("Invalid journey segment");
            }
         
-        BookingSeat bookingSeat = bookingseatRepository.findById(request.bookingSeatId()).orElseThrow(()->new ResourceNotFoundException("Booking seat not found with ID: " + request.bookingSeatId()));
-
+        
         Long seatId = bookingSeat.getSeatId().getId();
 
         seatRepository.findByIdForUpdate(seatId).
@@ -60,6 +69,7 @@ public class SeatReservationServiceImpl implements SeatReservationService{
         }
 
         SeatReservation reservation = new SeatReservation();
+        reservation.setSeatId(seatId);
         reservation.setBookingSeat(bookingSeat);
         reservation.setJourneyDate(request.journeyDate());
         reservation.setFromStopSequence(request.fromStopSequence());

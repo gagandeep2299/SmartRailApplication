@@ -53,6 +53,9 @@ public class SeatReservation {
     )
     private BookingSeat bookingSeat;
 
+    @Column(name = "seat_id", nullable = false)
+    private Long seatId;
+
     @Column (name = "journey_date",nullable = false)
     private LocalDate journeyDate;
 

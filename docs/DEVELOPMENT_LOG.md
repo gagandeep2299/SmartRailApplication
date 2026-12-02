@@ -1,0 +1,250 @@
+
+# SmartRail - Development Log
+
+This document records the actual development progress,
+technical decisions, bugs and testing activities.
+
+---
+
+## 1. Project Development Timeline
+
+### Phase 1 - Foundation
+
+Status: Completed / Verify
+
+Work:
+- Initial Spring Boot project setup.
+- Database configuration.
+- Entity development.
+- Repository implementation.
+- DTO implementation.
+- REST API development.
+
+### Phase 2 - Train Management
+
+Status: Completed / Verify
+
+Work:
+- Station management.
+- Train management.
+- Route management.
+- Route stop implementation.
+- Coach management.
+- Seat management.
+- Fare management.
+
+### Phase 3 - Authentication and Authorization
+
+Status: Completed
+
+Work:
+- Spring Security integration.
+- JWT authentication.
+- Authorization implementation.
+
+Verification:
+- Record actual security tests and results.
+
+### Phase 4 - Booking Management
+
+Status: In Progress
+
+Work:
+- Booking creation.
+- Seat allocation.
+- Seat locking.
+- Reservation expiry.
+- Booking status management.
+
+Current status:
+- Seat locking: Partially completed.
+- Reservation expiry: Implemented.
+- Concurrent booking protection: Requires verification.
+
+### Phase 5 - Payment Integration
+
+Status: Integration Completed
+
+Work:
+- Payment integration.
+- Payment status handling.
+- Booking and payment workflow integration.
+
+Verification:
+- Record actual payment integration tests.
+- Record payment failure and duplicate request coverage.
+
+### Phase 6 - Integration Testing
+
+Status: Completed / Verify
+
+Work:
+- Payment integration tests.
+- Booking integration tests.
+
+Record:
+- Test scenarios.
+- Test execution date.
+- Test results.
+- Failed test cases.
+- Fixes applied.
+
+### Phase 7 - Cancellation and Refund
+
+Status: Not Started
+
+Planned:
+- Booking cancellation.
+- Cancellation eligibility.
+- Refund calculation.
+- Refund processing.
+- Seat release.
+- Refund status management.
+
+---
+
+## 2. Current Development Status
+
+| Feature | Status |
+|---|---|
+| Authentication | Completed |
+| Authorization | Completed |
+| Train management | Verify |
+| Route management | Verify |
+| Booking | Verify |
+| Payment integration | Completed |
+| Payment/booking integration tests | Completed |
+| Reservation expiry | Completed |
+| Seat locking | Partial |
+| Concurrent booking protection | Verify |
+| Cancellation | Not Started |
+| Refund | Not Started |
+
+Important: Verify statuses against source code and test results.
+
+---
+
+## 3. Current Sprint
+
+### Objective
+Complete reliable seat locking and concurrent booking protection.
+
+### Tasks
+- Inspect existing seat locking logic.
+- Review transaction boundaries.
+- Verify database locking strategy.
+- Prevent duplicate seat allocation.
+- Handle expired reservations.
+- Add concurrency integration tests.
+- Verify booking/payment consistency.
+
+### Definition of Done
+- No duplicate confirmed bookings for the same seat and journey.
+- Concurrent booking scenarios are tested.
+- Expired reservations release seats correctly.
+- Relevant integration tests pass.
+- No regression in payment and booking workflows.
+
+---
+
+## 4. Technical Decisions
+
+Record important decisions here.
+
+Format:
+
+### Decision: [Title]
+
+Date:
+Context:
+Problem:
+Options considered:
+Chosen approach:
+Reason:
+Trade-offs:
+Implementation files:
+Tests:
+
+---
+
+## 5. Bugs and Resolutions
+
+### Bug: Payment ownership lookups and concurrent payment initiation
+
+Date: 2026-11-26
+
+Root cause:
+- Success, failure, and expiry payment test fixtures did not set the booking owner, while `findByIdAndUser_Id` and payment lookup require `booking.user.id`.
+- Concurrent payment initiation used a non-locking owner lookup, allowing both requests to observe `PENDING_PAYMENT`.
+
+Affected components:
+- `BookingServiceImpl` ownership flow and payment initiation.
+- `bookingRepository` and payment integration tests.
+
+Fix:
+- Added booking ownership to the three affected fixtures.
+- Added a pessimistic-write repository lookup scoped by booking ID and user ID.
+- Payment initiation now acquires that lock before changing payment or booking state.
+
+Verification:
+- Ran the four affected payment integration tests.
+- Result: 4 tests, 0 failures, 0 errors; Maven BUILD SUCCESS.
+Status:
+
+---
+
+## 6. Testing History
+
+Record actual test execution.
+
+| Date | Test Area | Result | Notes |
+|---|---|---|---|
+| YYYY-MM-DD | Payment integration | Pending record | Add actual result |
+| YYYY-MM-DD | Booking integration | Pending record | Add actual result |
+| YYYY-MM-DD | Concurrent booking | Not verified | Pending |
+
+---
+
+## 7. Development Notes
+
+### 2026-11-28 — Booking request validation
+- Activated Jakarta Bean Validation on `bookingController.createBooking`; existing `bookingRequest` constraints now reject missing IDs/date, past travel dates, empty seat lists, and null seat IDs before service/database work.
+- Kept same-source/destination rejection in the existing booking service rule; the global exception handler returns HTTP 400 for this and formats it in the shared API error envelope.
+- Added PostgreSQL Testcontainers/MockMvc coverage for the seven invalid request cases and a valid booking flow. Each invalid case asserts no booking, booking-seat, or reservation rows were persisted.
+- Verification: `BookingRequestValidationTest` — 8 tests, 0 failures, 0 errors (Java 21 runtime; Maven Surefire completed the test set successfully).
+
+### 2026-11-28 — Authorization integration test scenarios
+- Added `UnauthorizedTest` MockMvc/Testcontainers coverage for unauthenticated and invalid-token requests, normal-user access to admin write routes, admin authorization, profile ownership, and cross-user booking/payment/reservation access.
+- Added a positive reservation-ownership scenario and isolated test fixtures with cleanup between test methods.
+- Added the Spring Boot 4 MVC test starter and updated the `AutoConfigureMockMvc` import to its Boot 4 package.
+- Verification: tests/build not run; not requested.
+
+### 2026-11-19 — Service exception handling migration
+- Migrated missing-resource failures to `ResourceNotFoundException`, duplicate resource checks to `ResourceConflictException`, and booking/seat state conflicts to `BusinessRuleViolationException` across auth, booking, payment, and train services.
+- Kept malformed or inconsistent request input as `IllegalArgumentException` (HTTP 400); removed the broad exception swallow in station creation so persistence errors reach centralized handling.
+- Payment idempotency conflicts now use the shared conflict exception. Database integrity failures remain subject to the global persistence mapping.
+- Verification: tests/build not run; not requested.
+
+Record:
+- Important discoveries.
+- Performance improvements.
+- Database changes.
+- API changes.
+- Architectural improvements.
+- Lessons learned.
+
+### 2026-11-19 — Train exception handling
+- Replaced duplicate train number and missing-train exceptions with `ResourceConflictException` and `ResourceNotFoundException`.
+- Removed train controller service-call catches so `GlobalExceptionHandler` formats errors; successful responses are unchanged.
+- Invalid train status remains an `IllegalArgumentException` and is handled as HTTP 400.
+- Verification: tests/build not run; not requested.
+
+---
+
+## 8. Next Development Priorities
+
+1. Complete seat locking.
+2. Verify concurrent booking protection.
+3. Complete cancellation and refund.
+4. Improve failure handling and idempotency.
+5. Improve observability and deployment readiness.

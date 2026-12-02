@@ -1,6 +1,7 @@
 package com.Projects.SmartRailApplication.booking.service;
 
 import java.math.BigDecimal;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import org.springframework.stereotype.Service;
@@ -76,6 +77,9 @@ public class BookingServiceImpl implements BookingServices {
         booking.setBookingStatus(BookingStatus.PENDING_PAYMENT);
         booking.setTotalPrice(BigDecimal.ZERO);
 
+        seatIds=seatIds.stream()
+               .sorted()
+               .toList();
         for(Long seatId : seatIds) {
             Seat seat = seatRepository.findById(seatId).orElseThrow(() -> new ResourceNotFoundException("Seat not found with ID: " + seatId));
             //  if(seat.getSeatStatus().equals(SeatStatus))
@@ -85,21 +89,37 @@ public class BookingServiceImpl implements BookingServices {
                 throw new IllegalArgumentException("Seat with ID: " + seatId + " does not belong to the selected train.");
             }
             Fare fare = fareRepository.findByTrainId_IdAndCoachTypeAndSourceStationid_IdAndDestinationStationid_Id(
-                train.getId(), coach.getCoachType(), SourceStation.getId(), DestinationStation.getId())
-                .orElseThrow(() -> new ResourceNotFoundException("Fare not found for the selected seat type."));
-                
-                System.out.println("Reach here");
+                train.getId(),
+                coach.getCoachType(), 
+                SourceStation.getId(), 
+                DestinationStation.getId())
+                .orElseThrow(() -> new ResourceNotFoundException(
+                    "Fare not found for the selected seat type."));
+
+
             BookingSeat bookingSeat = new BookingSeat();
             bookingSeat.setBookingId(booking);
             bookingSeat.setSeatId(seat);
             bookingSeat.setPrice(fare.getFareAmount());
             bookingSeat.setBookingStatus(BookingStatus.PENDING_PAYMENT);
+
+
             booking.addBookingSeat(bookingSeat);
-            booking.setTotalPrice(booking.getTotalPrice().add(fare.getFareAmount()));
+            booking.setTotalPrice(
+                booking.getTotalPrice().add(fare.getFareAmount()));
         }
+        
         booking = bookingRepository.save(booking);
-        for(BookingSeat bookingSeat : booking.getBookingSeats()){
-            seatReservationService.reserveSeat(new ReservationRequest(
+
+        List<BookingSeat> sortedBookingSeats =
+        booking.getBookingSeats().stream()
+                .sorted(Comparator.comparing(
+                        bookingSeat -> bookingSeat.getSeatId().getId()
+                ))
+                .toList();
+
+        for(BookingSeat bookingSeat : sortedBookingSeats){
+            seatReservationService.reserveSeat(user.getId(),new ReservationRequest(
                                                     bookingSeat.getId(),
                                                     bookingRequest.getTravelDateTime(),
                                                     sourceRouteStop.getStopSequence(),

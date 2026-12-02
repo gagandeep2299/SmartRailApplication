@@ -45,9 +45,9 @@ public class userServiceImpl implements userService {
     }
 
     @Override
-    public UserResponse updateUser(Long id, UserRegistrationRequest userRegistrationRequest) {
-        User user = userRepository.findById(id)
-                .orElseThrow(() -> new ResourceNotFoundException("User with ID " + id + " does not exist"));
+    public UserResponse updateUser(Long userId, UserRegistrationRequest userRegistrationRequest) {
+        User user = userRepository.findById(userId)
+                .orElseThrow(() -> new ResourceNotFoundException("User with ID " + userId + " does not exist"));
         if(userRegistrationRequest.getName() != null) {
             user.setName(userRegistrationRequest.getName());
         }
@@ -62,10 +62,13 @@ public class userServiceImpl implements userService {
     }
     
         @Override
-        public UserResponse getUserByEmail(String email) {
+        public UserResponse getUserByEmail(Long id,String email) {
             Optional<User> user = userRepository.findByEmailIgnoreCase(email);
             if(user.isEmpty()) {
                 throw new ResourceNotFoundException("User with email " + email + " does not exist");
+            }
+            if(!user.get().getId().equals(id)) {
+                throw new ResourceConflictException("User not found");
             }
             return mapToEntity(user.get());
         }

@@ -15,6 +15,8 @@ import com.Projects.SmartRailApplication.auth.entities.CustomUserDetails;
 import com.Projects.SmartRailApplication.booking.dto.bookingRequest;
 import com.Projects.SmartRailApplication.booking.service.BookingServices;
 
+import jakarta.validation.Valid;
+
 @RestController 
 @RequestMapping ("/api/v1")
 public class bookingController {
@@ -23,7 +25,7 @@ public class bookingController {
     private BookingServices bookingServices;
     
     @PostMapping ("/bookings")
-    public ResponseEntity<?> createBooking(@AuthenticationPrincipal CustomUserDetails userDetails,@RequestBody bookingRequest bookingRequest) {
+    public ResponseEntity<?> createBooking(@AuthenticationPrincipal CustomUserDetails userDetails,@Valid @RequestBody bookingRequest bookingRequest) {
         return ResponseEntity.status(HttpStatus.CREATED).body(bookingServices.createBooking(bookingRequest,userDetails.getUser()));
         
     }
