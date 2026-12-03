@@ -4,6 +4,8 @@ import java.math.BigDecimal;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Optional;
+
 import org.springframework.stereotype.Service;
 
 import com.Projects.SmartRailApplication.auth.entities.CustomUserDetails;
@@ -15,6 +17,9 @@ import com.Projects.SmartRailApplication.booking.dto.ReservationRequest;
 import com.Projects.SmartRailApplication.booking.dto.bookingReponse;
 import com.Projects.SmartRailApplication.booking.dto.bookingRequest;
 import com.Projects.SmartRailApplication.booking.repository.bookingRepository;
+import com.Projects.SmartRailApplication.payment.Entities.PaymentStatus;
+import com.Projects.SmartRailApplication.payment.Entities.payment;
+import com.Projects.SmartRailApplication.payment.paymentRepository;
 import com.Projects.SmartRailApplication.train.Entities.Coach;
 import com.Projects.SmartRailApplication.train.Entities.Fare;
 import com.Projects.SmartRailApplication.train.Entities.RouteStop;
@@ -40,6 +45,7 @@ public class BookingServiceImpl implements BookingServices {
     private final fareRepository fareRepository;
     private final bookingRepository bookingRepository;
     private final SeatReservationService seatReservationService;
+    private final paymentRepository paymentRepository;
 
 
     @Override
@@ -140,6 +146,44 @@ public class BookingServiceImpl implements BookingServices {
     public List<bookingReponse> getBookingByUser(CustomUserDetails userDetails){
         List<Booking> booking = bookingRepository.findByUserId_Id(userDetails.getUser().getId());
         return booking.stream().map(this::mapToBookingResponse).toList();
+    }
+
+    @Override
+    @Transactional
+    public Boolean cancelBooking(Long userId, Long id){
+        Optional<Booking> booking  = bookingRepository.findByIdAndUserIdForUpdate(id, userId);
+        if (!booking.isPresent()) {
+            throw new ResourceNotFoundException("Booking not found with ID: " + id);
+        }
+        if(booking.get().getBookingStatus().equals(BookingStatus.CANCELLED)) {
+            throw new IllegalArgumentException("Booking is already cancelled.");
+        }else if(booking.get().getBookingStatus().equals(BookingStatus.REFUNDED)) {
+            throw new IllegalArgumentException("Booking is already refunded.");
+        }else if(booking.get().getBookingStatus().equals(BookingStatus.REFUND_PENDING)) {
+            throw new IllegalArgumentException("Booking is already in refund pending status.");
+        } else if (booking.get().getBookingStatus().equals(BookingStatus.PENDING_PAYMENT)) {
+            throw new IllegalArgumentException("Cannot cancel a booking that is pending payment.");
+        } else if (!booking.get().getBookingStatus().equals(BookingStatus.CONFIRMED)) {
+            throw new IllegalArgumentException("Cannot cancel a booking that is not confirmed.");
+        }
+        if(booking.get().getTravelDateTime().isBefore(java.time.LocalDate.now())) {
+            throw new IllegalArgumentException("Cannot cancel a booking for a journey that has already started.");
+        }
+        List<payment> successfulPayments = paymentRepository.findByBookingIdAndStatusForUpdate(
+                id, PaymentStatus.SUCCESS);
+        if (successfulPayments.size() != 1
+                || successfulPayments.get(0).getAmount().compareTo(booking.get().getTotalPrice()) != 0) {
+            throw new IllegalArgumentException("A matching successful payment is required before cancellation.");
+        }
+
+        booking.get().setBookingStatus(BookingStatus.CANCELLED);
+        for(BookingSeat bookingSeat : booking.get().getBookingSeats()){
+            seatReservationService.cancelSeatReservation(userId,bookingSeat.getId());
+            bookingSeat.setBookingStatus(BookingStatus.CANCELLED);
+        }
+        booking.get().setBookingStatus(BookingStatus.REFUND_PENDING);
+        bookingRepository.save(booking.get());
+        return true;
     }
 
     private bookingReponse mapToBookingResponse(Booking booking) {

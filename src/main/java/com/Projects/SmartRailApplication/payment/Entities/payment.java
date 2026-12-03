@@ -50,4 +50,9 @@ public class payment {
 
     @Column (name = "updated_At")
     private LocalDateTime updatedAt;
+
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "original_payment_id")
+    private payment originalPayment;
 }

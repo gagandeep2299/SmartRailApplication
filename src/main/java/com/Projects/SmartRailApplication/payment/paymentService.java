@@ -10,4 +10,5 @@ public interface paymentService {
 
     public PaymentResponse initiatePayment(Long userId,Long bookingId, PaymentRequest paymentRequest);
     public PaymentResponse getPayment(Long userId,Long bookingId, String idempotencyKey);
+    public PaymentResponse refundPayment(Long userId,Long bookingId,String idempotencyKey);
 }

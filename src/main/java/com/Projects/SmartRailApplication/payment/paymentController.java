@@ -41,6 +41,18 @@ public class paymentController {
                             idempotencyKey
                     )
         );
+
+    }
+
+    @PostMapping ("/bookings/{bookingId}/payments/{idempotencyKey}/refund")
+    public ResponseEntity<?> RefundPayment(@AuthenticationPrincipal CustomUserDetails userDetails,@PathVariable Long bookingId,@PathVariable String idempotencyKey) {
+        return ResponseEntity.ok(
+                    paymentService.refundPayment(
+                            userDetails.getUser().getId(),
+                            bookingId,
+                            idempotencyKey
+                    )
+        );
        
     }
     

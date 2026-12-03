@@ -12,4 +12,5 @@ public interface SeatReservationService {
     public void confirmedBookingAfterPayment(Booking booking);
     public boolean isSeatReserved(Long seatId, java.time.LocalDate travelDate, Long fromStopSequence, Long toStopSequence);
     public boolean expiredReservation(Long reservationId);
+    public boolean cancelSeatReservation(Long userId,Long bookingSeatId);
 }

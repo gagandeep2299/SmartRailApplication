@@ -91,15 +91,19 @@ Record:
 
 ### Phase 7 - Cancellation and Refund
 
-Status: Not Started
+Status: In Progress (mock gateway; not production-ready)
 
-Planned:
+Implemented in source:
 - Booking cancellation.
-- Cancellation eligibility.
-- Refund calculation.
-- Refund processing.
-- Seat release.
-- Refund status management.
+- Cancellation eligibility for confirmed bookings with a matching successful payment.
+- Refund attempts linked to the original successful payment.
+- Mock refund outcomes and same-key replay of saved refund attempts.
+- Seat release during cancellation and automatic refund after a successful charge cannot confirm expired holds.
+
+Remaining:
+- Reconcile pending refunds and define failed-refund retry policy.
+- Implement durable provider/outbox recovery before using a real payment gateway.
+- Run refund tests and validate the payment schema migration.
 
 ---
 
@@ -117,8 +121,8 @@ Planned:
 | Reservation expiry | Completed |
 | Seat locking | Partial |
 | Concurrent booking protection | Verify |
-| Cancellation | Not Started |
-| Refund | Not Started |
+| Cancellation | Implemented in source; verification not run |
+| Refund | Mock flow implemented; reconciliation and production recovery incomplete |
 
 Important: Verify statuses against source code and test results.
 
@@ -218,6 +222,15 @@ Record actual test execution.
 - Added a positive reservation-ownership scenario and isolated test fixtures with cleanup between test methods.
 - Added the Spring Boot 4 MVC test starter and updated the `AutoConfigureMockMvc` import to its Boot 4 package.
 - Verification: tests/build not run; not requested.
+
+### 2026-12-03 — Refund flow hardening
+- Refund rows reference the original successful payment, and repeated refund requests with the same booking/payment/key return the existing attempt.
+- Refund keys are namespaced in the mock gateway; another refund is blocked while an earlier attempt is pending.
+- Booking cancellation now requires exactly one successful payment matching the booking total. Reservation cancellation locks and updates the reservation row returned by the locking query.
+- A successful charge that cannot confirm expired seat holds now records and processes an automatic mock refund instead of throwing and rolling back local state.
+- Added a Flyway migration and updated the SQL fixture schema for the payment self-reference.
+- Added focused refund service tests for successful, pending, and repeated-key outcomes.
+- Verification: tests/build not run in this change.
 
 ### 2026-11-19 — Service exception handling migration
 - Migrated missing-resource failures to `ResourceNotFoundException`, duplicate resource checks to `ResourceConflictException`, and booking/seat state conflicts to `BusinessRuleViolationException` across auth, booking, payment, and train services.

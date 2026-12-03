@@ -76,14 +76,13 @@ public interface seatReservationRepository extends JpaRepository<SeatReservation
                                 @Param("status") ReservationStatus status,
                                 @Param("now") LocalDateTime now);
     
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("""
         SELECT r
         FROM SeatReservation r
-        WHERE r.bookingSeat.bookingId.id = :bookingId
-          AND r.bookingSeat.seatId.id = :seatId
-    """)
-    Optional<SeatReservation> findByBookingIdAndSeatId(
-        @Param("bookingId") Long bookingId,
-        @Param("seatId") Long seatId
+        WHERE r.bookingSeat.id = :bookingSeatId
+        """)
+    Optional<SeatReservation> findByBookingSeatIdForUpdate(
+        @Param("bookingSeatId") Long bookingSeatId
     );
 }

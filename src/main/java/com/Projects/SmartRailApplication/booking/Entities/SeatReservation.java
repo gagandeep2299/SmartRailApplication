@@ -100,5 +100,13 @@ public class SeatReservation {
                 expiresAt =null;
         }
     }
+
+    public void cancel(){
+        if(status == ReservationStatus.HELD ||
+            status == ReservationStatus.CONFIRMED){
+                status = ReservationStatus.RELEASED;
+                expiresAt =null;
+        }
+    }
     
 }

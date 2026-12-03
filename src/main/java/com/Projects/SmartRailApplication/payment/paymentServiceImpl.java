@@ -16,6 +16,7 @@ import org.springframework.stereotype.Service;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Optional;
 
 import com.Projects.SmartRailApplication.api.exception.BusinessRuleViolationException;
 import com.Projects.SmartRailApplication.api.exception.ResourceConflictException;
@@ -99,44 +100,125 @@ public class paymentServiceImpl implements paymentService {
             return mapPayment(payment);    
         }
         
-        for(SeatReservation seatReservation : seatReservations){
-            if(seatReservation.getStatus() != ReservationStatus.HELD ||
-               seatReservation.getExpiresAt().isBefore(now)){
-
-                initiateRefund(payment,gatewayResponse.transactionReference());
-
-                throw new BusinessRuleViolationException("Payment for the seat can only be confirmed if the seat is currently held and not expired.");
-            }
-        }
-
         payment.setPaymentStatus(PaymentStatus.SUCCESS);
         payment.setPaymentReference(gatewayResponse.transactionReference());
         payment.setUpdatedAt(now);
 
-        for(SeatReservation seatReservation : seatReservations){
-            seatReservation.confirm();
-            seatReservation.getBookingSeat().setBookingStatus(BookingStatus.CONFIRMED);
+        try {
+            for(SeatReservation seatReservation : seatReservations){
+                seatReservation.confirm();
+                seatReservation.getBookingSeat().setBookingStatus(BookingStatus.CONFIRMED);
+            }
+        } catch (IllegalArgumentException | IllegalStateException exception) {
+            return initiateRefund(payment, gatewayResponse.transactionReference());
         }
 
         booking.setBookingStatus(BookingStatus.CONFIRMED);
         return mapPayment(payment);
     }
 
-    private void initiateRefund(payment payment,String paymentReference) {
-    // TODO: call the real/mock gateway refund API.
-        payment.setPaymentStatus(PaymentStatus.REFUNDED_PENDING);
-        payment.setPaymentReference(paymentReference);
-        payment.setUpdatedAt(LocalDateTime.now());
+    private PaymentResponse initiateRefund(payment originalPayment, String paymentReference) {
+        originalPayment.setPaymentStatus(PaymentStatus.SUCCESS);
+        originalPayment.setPaymentReference(paymentReference);
+        originalPayment.setUpdatedAt(LocalDateTime.now());
 
         for (SeatReservation reservation :
             seatReservationRepository.findByBookingId(
-                    payment.getBooking_Id().getId())) {
+                    originalPayment.getBooking_Id().getId())) {
             reservation.release();
+            reservation.getBookingSeat().setBookingStatus(BookingStatus.CANCELLED);
         }
 
-        payment.getBooking_Id().setBookingStatus(
-                BookingStatus.REFUND_PENDING);
-}
+        Booking booking = originalPayment.getBooking_Id();
+        booking.setBookingStatus(BookingStatus.REFUND_PENDING);
+        String refundKey = "auto-refund:" + originalPayment.getIdempotencyKey();
+        return createAndProcessRefund(booking, originalPayment, refundKey);
+    }
+
+    @Override
+    @Transactional
+    public PaymentResponse refundPayment(Long userId, Long bookingId, String idempotencyKey) {
+        String key = idempotencyKey == null ? "" : idempotencyKey.trim();
+        if (key.isEmpty()) {
+            throw new BusinessRuleViolationException("Refund idempotency key is required.");
+        }
+
+        Booking booking = bookingRepository.findByIdAndUserIdForUpdate(bookingId, userId)
+                .orElseThrow(() -> new ResourceNotFoundException("Booking not found with ID: " + bookingId));
+
+        List<payment> successfulPayments = paymentRepository.findByBookingIdAndStatusForUpdate(
+                bookingId, PaymentStatus.SUCCESS);
+        if (successfulPayments.size() != 1) {
+            throw new BusinessRuleViolationException("Expected exactly one successful payment for this booking.");
+        }
+
+        payment originalPayment = successfulPayments.get(0);
+        Optional<payment> existingRefund =
+                paymentRepository.findRefundByBookingPaymentAndKeyForUpdate(
+                        bookingId, originalPayment.getId(), key);
+        if (existingRefund.isPresent()) {
+            return mapPayment(existingRefund.get());
+        }
+
+        if (paymentRepository.existsByIdempotencyKey(key)) {
+            throw new ResourceConflictException("Idempotency key is already in use.");
+        }
+
+        List<payment> pendingRefunds = paymentRepository.findByOriginalPaymentIdAndStatusForUpdate(
+                originalPayment.getId(), PaymentStatus.REFUNDED_PENDING);
+        if (!pendingRefunds.isEmpty()) {
+            throw new ResourceConflictException(
+                    "A refund is already pending; reconcile it before starting another refund.");
+        }
+
+        if (booking.getBookingStatus() != BookingStatus.REFUND_PENDING) {
+            throw new BusinessRuleViolationException(
+                    "Refund can only be initiated for bookings with REFUND_PENDING status.");
+        }
+        if (booking.getTotalPrice().compareTo(originalPayment.getAmount()) != 0) {
+            throw new BusinessRuleViolationException("Refund amount does not match the success payment amount.");
+        }
+
+        return createAndProcessRefund(booking, originalPayment, key);
+    }
+
+    private PaymentResponse createAndProcessRefund(
+            Booking booking, payment originalPayment, String idempotencyKey) {
+        LocalDateTime now = LocalDateTime.now();
+        payment refund = new payment();
+        refund.setBooking_Id(booking);
+        refund.setOriginalPayment(originalPayment);
+        refund.setAmount(originalPayment.getAmount());
+        refund.setPaymentStatus(PaymentStatus.PENDING);
+        refund.setIdempotencyKey(idempotencyKey);
+        refund.setCreatedAt(now);
+        refund.setUpdatedAt(now);
+        paymentRepository.saveAndFlush(refund);
+
+        MockPaymentResponse gatewayResponse = mockPaymentServer.refund(
+                new MockPaymentRequest(
+                        refund.getAmount(),
+                        originalPayment.getId() + ":" + idempotencyKey,
+                        null));
+
+        refund.setPaymentReference(gatewayResponse.transactionReference());
+        refund.setUpdatedAt(LocalDateTime.now());
+
+        if (gatewayResponse.outcome() == MockPaymentOutcome.REFUNDED) {
+            refund.setPaymentStatus(PaymentStatus.REFUNDED);
+            booking.setBookingStatus(BookingStatus.REFUNDED);
+        } else if (gatewayResponse.outcome() == MockPaymentOutcome.PENDING) {
+            refund.setPaymentStatus(PaymentStatus.REFUNDED_PENDING);
+            booking.setBookingStatus(BookingStatus.REFUND_PENDING);
+        } else {
+            refund.setPaymentStatus(PaymentStatus.FAILED);
+            booking.setBookingStatus(BookingStatus.REFUND_PENDING);
+        }
+
+        paymentRepository.saveAndFlush(refund);
+        return mapPayment(refund);
+    }
+
 
     @Override
     @Transactional

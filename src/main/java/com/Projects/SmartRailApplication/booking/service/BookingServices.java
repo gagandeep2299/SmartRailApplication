@@ -11,4 +11,5 @@ public interface BookingServices {
     public bookingReponse createBooking(bookingRequest bookingRequest,User user);
     public bookingReponse getBookingById(Long userId, Long id);
     public List<bookingReponse> getBookingByUser(CustomUserDetails userDetails);
+    public Boolean cancelBooking(Long userId, Long id);
 }

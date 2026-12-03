@@ -87,7 +87,8 @@ CREATE TABLE payment (
     booking_id BIGINT REFERENCES booking(id),
     amount NUMERIC(38, 2) NOT NULL,
     payment_status VARCHAR(255) NOT NULL,
-    transaction_reference VARCHAR(255) UNIQUE
+    transaction_reference VARCHAR(255) UNIQUE,
+    original_payment_id BIGINT REFERENCES payment(id)
 );
 
 CREATE INDEX idx_coaches_trainid ON coaches(trainid);

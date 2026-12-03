@@ -101,18 +101,20 @@ public class SeatReservationServiceImpl implements SeatReservationService{
         bookingRepository.save(booking);
     }
 
-     private ReservationResponse toResponse(
-            SeatReservation reservation) {
+    @Override
+    @Transactional
+    public boolean cancelSeatReservation(Long userId, Long bookingSeatId) {
+        SeatReservation reservation = reserveRepository.findByBookingSeatIdForUpdate(bookingSeatId)
+                .orElseThrow(() -> new ResourceNotFoundException("Seat reservation not found for booking seat ID: " + bookingSeatId));
 
-        return new ReservationResponse(
-                reservation.getId(),
-                reservation.getBookingSeat().getId(),
-                reservation.getJourneyDate(),
-                reservation.getFromStopSequence(),
-                reservation.getToStopSequence(),
-                reservation.getStatus(),
-                reservation.getExpiresAt()
-        );
+        if (!reservation.getBookingSeat().getBookingId().getUser().getId().equals(userId)) {
+            throw new IllegalArgumentException("User is not the owner of this reservation.");
+        }
+
+        reservation.cancel();
+        reservation.getBookingSeat().setBookingStatus(BookingStatus.CANCELLED);
+        reserveRepository.save(reservation);
+        return true;
     }
 
     @Override
@@ -143,6 +145,18 @@ public class SeatReservationServiceImpl implements SeatReservationService{
             booking.setBookingStatus(BookingStatus.EXPIRED);
         }
     }
+    private ReservationResponse toResponse(
+            SeatReservation reservation) {
 
+        return new ReservationResponse(
+                reservation.getId(),
+                reservation.getBookingSeat().getId(),
+                reservation.getJourneyDate(),
+                reservation.getFromStopSequence(),
+                reservation.getToStopSequence(),
+                reservation.getStatus(),
+                reservation.getExpiresAt()
+        );
+    }
  
 }

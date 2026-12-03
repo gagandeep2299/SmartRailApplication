@@ -28,13 +28,13 @@ built using Java, Spring Boot, Spring Data JPA and PostgreSQL.
 | API | REST |
 | Testing | JUnit 5, Mockito, Spring Boot Test |
 | Build Tool | Maven |
-| Architecture | Microservices |
+| Architecture | Modular monolith (single Spring Boot application) |
 
 Update this section based on actual dependencies.
 
 ## 3. Application Architecture
 
-Document the actual microservices and their responsibilities.
+Domain packages divide responsibilities inside the single Spring Boot application.
 
 ### Train Service
 Responsibilities:
@@ -123,13 +123,13 @@ Verify exact ordering and ownership of each step in the implementation.
 7. Handle failure and retry scenarios.
 
 ### D. Cancellation and Refund
-To be implemented:
 1. Validate cancellation eligibility.
-2. Update booking status.
-3. Release seats where appropriate.
-4. Calculate refund.
-5. Initiate refund.
-6. Track refund status.
+2. Require a matching successful payment.
+3. Lock and release the booking's seat reservations.
+4. Create a refund payment row linked to the original successful charge.
+5. Process the in-process mock outcome and update booking/refund state.
+
+The current refund implementation is mock-only. Pending refunds do not yet have a durable reconciliation worker, and real-provider calls require a transactional outbox or equivalent recovery workflow.
 
 ## 6. Concurrency Management
 

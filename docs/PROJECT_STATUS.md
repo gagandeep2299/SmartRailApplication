@@ -14,10 +14,7 @@
 ## In Progress
 - Seat locking
 - Concurrent seat booking protection
-
-## Not Started
-- Cancellation workflow
-- Refund workflow
+- Cancellation and refund processing (mock gateway only; retry reconciliation and production-provider recovery remain incomplete)
 
 ## Immediate Next Priority
 
@@ -34,12 +31,11 @@ Complete seat locking and verify concurrent booking behavior.
 
 ## Following Priorities
 
-1. Cancellation workflow
-2. Refund processing
-3. Failure recovery and idempotency
-4. Kafka-based asynchronous processing, if appropriate
-5. Monitoring and logging
-6. Performance testing
+1. Reconcile pending refunds and define failed-refund retry policy.
+2. Add durable provider/outbox recovery before integrating a real payment provider.
+3. Verify cancellation/refund behavior with tests.
+4. Monitoring and logging.
+5. Performance testing.
 
 ## Development Standards
 
@@ -60,3 +56,4 @@ a feature is implemented correctly.
 - Booking request validation is active at `POST /api/v1/bookings`; required IDs, travel date, nonempty seat list, and non-null seat IDs are validated before the service runs. Same source and destination continues to be rejected by the service as HTTP 400.
 - `BookingRequestValidationTest` verified missing source/destination/date, same stations, past date, empty seat list, null seat ID, and a valid request against PostgreSQL Testcontainers. Result: 8 tests, 0 failures, 0 errors.
 - `UnauthorizedTest` now contains MockMvc/Testcontainers scenarios for unauthenticated access, invalid JWTs, admin-only writes, user profile ownership, booking/payment ownership, and reservation ownership. These tests have not been executed; authorization behavior is not verified by this addition alone.
+- Refund changes are implemented in source for the in-process mock: cancellation requires a matching successful payment, refund rows reference the original charge, and same-key refund requests return the existing attempt. Refund tests and the application build have not been run; pending-refund reconciliation and production gateway recovery remain incomplete.
