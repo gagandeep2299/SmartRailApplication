@@ -128,8 +128,9 @@ Verify exact ordering and ownership of each step in the implementation.
 3. Lock and release the booking's seat reservations.
 4. Create a refund payment row linked to the original successful charge.
 5. Process the in-process mock outcome and update booking/refund state.
+6. Poll pending mock refunds on a schedule; apply terminal outcomes while locking the refund row.
 
-The current refund implementation is mock-only. Pending refunds do not yet have a durable reconciliation worker, and real-provider calls require a transactional outbox or equivalent recovery workflow.
+The reconciliation scheduler currently polls only the in-memory mock gateway. The mock outcome endpoint can simulate a provider completing a pending refund. Real-provider callbacks, signature verification, durable event deduplication, and recovery across application restarts remain future work; external provider calls should be paired with a durable outbox or equivalent recovery workflow.
 
 ## 6. Concurrency Management
 
@@ -137,7 +138,48 @@ The current refund implementation is mock-only. Pending refunds do not yet have 
 - Concurrent initiation requests for the same booking are serialized; the second request rechecks `PENDING_PAYMENT` after acquiring the lock.
 - Seat and reservation locking remain partial and are tracked as separate concurrency work.
 
-## 7. Database Design
+## 7. Planned Kafka Integration (Phase 5)
+
+**Status: Planned; no Kafka integration is present in the current source.** The project remains a modular monolith. Kafka is intended for asynchronous notification processing, not for splitting the current domain packages into separately deployed services.
+
+### Booking confirmation event
+
+The first proposed use case is to notify a consumer after a booking is confirmed by successful payment:
+
+1. `paymentServiceImpl.initiatePayment` receives a successful mock-gateway result and updates payment, booking-seat, and reservation states in its transaction.
+2. After setting the booking status to `CONFIRMED` (and only on that success branch, never the automatic-refund branch), the service publishes an internal `BookingConfirmed` application event before returning.
+3. A Spring `@TransactionalEventListener(phase = AFTER_COMMIT)` handles the event after the database transaction commits and sends it to a Kafka topic.
+4. A consumer in a dedicated notification package logs the confirmation or invokes a placeholder notification service. No email or SMS provider is part of the first implementation.
+
+An initial event should contain only an event ID, booking ID, user ID if the notification needs it, and event timestamp. It must not contain payment credentials, token data, or full JPA entities.
+
+Proposed components: an immutable event DTO in `booking/events`, an application-event publisher call in `paymentServiceImpl`, a Kafka producer/listener in a new `notification` (or similarly named messaging) package, and topic/producer/consumer configuration under a dedicated Kafka configuration package. Topic and consumer-group names should be configurable.
+
+### Transaction safety and delivery limits
+
+`AFTER_COMMIT` prevents publishing when the booking/payment database transaction rolls back. It does not make the database commit and Kafka send atomic: the process can stop after commit but before send, or the broker can remain unavailable. For the first portfolio implementation, use the after-commit listener with bounded retries/error logging and document this delivery gap. If confirmation notifications must be durably delivered, use a transactional outbox: write the event row in the same database transaction, then publish and mark it delivered asynchronously. The outbox adds schema, polling, deduplication, and operational work, so it is a later reliability step rather than a prerequisite for learning the basic integration.
+
+Consumer processing should be idempotent by event ID because Kafka may redeliver messages. Configure bounded retry and a dead-letter path (or an explicitly documented terminal logging policy); do not acknowledge a message as successfully processed when the notification handler failed.
+
+### Minimum validation plan
+
+- Verify successful payment/booking commit leads to one `BookingConfirmed` publication.
+- Verify transaction rollback leads to no publication.
+- Verify a Kafka consumer receives and processes the serialized event.
+- Verify transient consumer failures follow the configured retry policy.
+- Verify duplicate event IDs do not repeat notification side effects.
+
+No Kafka producer, consumer, topic, broker configuration, outbox, or Kafka integration test has been implemented yet.
+
+### Ordered implementation steps
+
+1. Add the Spring Kafka dependency and local broker/topic configuration for development; keep the application a modular monolith.
+2. Define the immutable event DTO and publish it from the successful confirmation branch in `paymentServiceImpl.initiatePayment`.
+3. Add an `AFTER_COMMIT` listener that sends the event to the configured topic and handles producer send failures with bounded retries and clear logs.
+4. Add a consumer-group listener and small notification placeholder with event-ID deduplication and bounded retry/dead-letter handling.
+5. Add producer transaction-boundary, consumer, retry, and duplicate-delivery tests; document that after-commit publication is not a durable outbox guarantee.
+
+## 8. Database Design
 
 Document:
 - Entity relationships.
@@ -149,7 +191,7 @@ Document:
 
 Add an ER diagram when the relationships are verified.
 
-## 8. Security Architecture
+## 9. Security Architecture
 
 Document:
 - JWT authentication.
@@ -159,11 +201,11 @@ Document:
 - Password encryption.
 - API security.
 
-## 9. Exception Handling
+## 10. Exception Handling
 
 `GlobalExceptionHandler` maps `ResourceNotFoundException` to 404, resource conflicts and business-rule violations to 409, and invalid arguments/request validation to 400. Database integrity violations map to 409; other unexpected persistence failures use the generic 500 response. Service exceptions propagate to this handler; scheduler processing catches individual failures so later reservations continue.
 
-## 10. Testing Strategy
+## 11. Testing Strategy
 
 ### Unit Tests
 - Service layer tests.
@@ -181,9 +223,8 @@ Document:
 - Duplicate payment requests.
 - Seat locking and expiry.
 
-## 11. Future Enhancements
+## 12. Future Enhancements
 
-- Kafka-based asynchronous communication.
 - Redis caching.
 - Distributed tracing.
 - Centralised logging.

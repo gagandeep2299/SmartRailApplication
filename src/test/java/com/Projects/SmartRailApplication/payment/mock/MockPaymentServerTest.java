@@ -36,4 +36,20 @@ class MockPaymentServerTest {
         assertThrows(ResourceConflictException.class, () -> server.charge(
                 new MockPaymentRequest(new BigDecimal("11.00"), "same-key", MockPaymentOutcome.SUCCESS)));
     }
+
+    @Test
+    void pendingRefundCanBePolledAfterMockGatewayCompletesIt() {
+        MockPaymentServer server = new MockPaymentServer();
+        ReflectionTestUtils.setField(server, "defaultRefundOutcome", MockPaymentOutcome.PENDING);
+        var refund = server.refund(new MockPaymentRequest(
+                new BigDecimal("42.50"), "charge-1:refund-1", null));
+
+        assertEquals(MockPaymentOutcome.PENDING,
+                server.getRefundStatus(refund.transactionReference()));
+
+        server.setRefundOutcome(refund.transactionReference(), MockPaymentOutcome.REFUNDED);
+
+        assertEquals(MockPaymentOutcome.REFUNDED,
+                server.getRefundStatus(refund.transactionReference()));
+    }
 }

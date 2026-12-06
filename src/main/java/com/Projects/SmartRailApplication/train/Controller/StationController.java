@@ -3,6 +3,7 @@ package com.Projects.SmartRailApplication.train.Controller;
 import java.util.List;
 
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
@@ -27,7 +28,8 @@ public class StationController {
     
     @PostMapping()
     public ResponseEntity<?> addStation(@RequestBody StationRequest station) {
-        return ResponseEntity.ok("Adding new station: " + station.getName());
+        stationService.addStation(station);
+        return ResponseEntity.status(HttpStatus.CREATED).body("Station created");
     }
 
     @GetMapping()

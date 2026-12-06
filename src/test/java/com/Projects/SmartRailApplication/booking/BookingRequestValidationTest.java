@@ -13,6 +13,8 @@ import java.util.UUID;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -78,6 +80,7 @@ class BookingRequestValidationTest {
     private Long sourceId;
     private Long destinationId;
     private Long seatId;
+    private Long secondSeatId;
 
     @BeforeEach
     void prepareValidBookingFixture() {
@@ -130,6 +133,13 @@ class BookingRequestValidationTest {
         seat = seatRepository.saveAndFlush(seat);
         seatId = seat.getId();
 
+        Seat secondSeat = new Seat();
+        secondSeat.setCoachId(coach);
+        secondSeat.setSeatNumber("S-2");
+        secondSeat.setSeatType(SeatType.AISLE);
+        secondSeat.setSeatStatus("AVAILABLE");
+        secondSeatId = seatRepository.saveAndFlush(secondSeat).getId();
+
         Fare fare = new Fare();
         fare.setTrainId(train);
         fare.setCoachType(CoachType.SLEEPER);
@@ -168,6 +178,16 @@ class BookingRequestValidationTest {
     }
 
     @Test
+    void sourceMustPrecedeDestinationOnTrainRoute() throws Exception {
+        RouteStop sourceStop = routeStopRepository
+                .findByTrain_IdAndStation_Id(trainId, sourceId).orElseThrow();
+        sourceStop.setStopSequence(3L);
+        routeStopRepository.saveAndFlush(sourceStop);
+
+        assertInvalid(validBody(sourceId, destinationId, tomorrow(), "[" + seatId + "]"));
+    }
+
+    @Test
     void emptySeatListReturns400WithoutPersistingBookingGraph() throws Exception {
         assertInvalid(validBody(sourceId, destinationId, tomorrow(), "[]"));
     }
@@ -178,16 +198,32 @@ class BookingRequestValidationTest {
     }
 
     @Test
+    void duplicateSeatIdsAreRejectedWithoutPersistingBookingGraph() throws Exception {
+        assertInvalid(validBody(sourceId, destinationId, tomorrow(), "[" + seatId + "," + seatId + "]"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"UNAVAILABLE", "MAINTENANCE"})
+    void nonAvailableSeatStatusIsRejectedWithoutPersistingBookingGraph(String seatStatus) throws Exception {
+        Seat seat = seatRepository.findById(seatId).orElseThrow();
+        seat.setSeatStatus(seatStatus);
+        seatRepository.saveAndFlush(seat);
+
+        assertConflict(validBody(sourceId, destinationId, tomorrow(), "[" + seatId + "]"));
+    }
+
+    @Test
     void validBookingRequestCreatesBookingSeatsAndReservation() throws Exception {
         mockMvc.perform(post("/api/v1/bookings")
                         .header("Authorization", "Bearer " + tokenFor(user))
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(validBody(sourceId, destinationId, tomorrow(), "[" + seatId + "]")))
+                        .content(validBody(sourceId, destinationId, tomorrow(), "[" + seatId + "," + secondSeatId + "]")))
                 .andExpect(status().isCreated());
 
         assertEquals(1, bookingRepository.count());
-        assertEquals(1, bookingSeatRepository.count());
-        assertEquals(1, seatReservationRepository.count());
+        assertEquals(2, bookingSeatRepository.count());
+        assertEquals(2, seatReservationRepository.count());
+        assertEquals(new BigDecimal("200.00"), bookingRepository.findAll().get(0).getTotalPrice());
         assertEquals(ReservationStatus.HELD,
                 seatReservationRepository.findAll().get(0).getStatus());
     }
@@ -203,6 +239,18 @@ class BookingRequestValidationTest {
         assertEquals(0, bookingRepository.count(), "Invalid input must not persist a booking");
         assertEquals(0, bookingSeatRepository.count(), "Invalid input must not persist booking seats");
         assertEquals(0, seatReservationRepository.count(), "Invalid input must not persist reservations");
+    }
+
+    private void assertConflict(String body) throws Exception {
+        mockMvc.perform(post("/api/v1/bookings")
+                        .header("Authorization", "Bearer " + tokenFor(user))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isConflict());
+
+        assertEquals(0, bookingRepository.count(), "Rejected booking must not persist a booking");
+        assertEquals(0, bookingSeatRepository.count(), "Rejected booking must not persist booking seats");
+        assertEquals(0, seatReservationRepository.count(), "Rejected booking must not persist reservations");
     }
 
     private String validBody(Long sourceStationId, Long destinationStationId,

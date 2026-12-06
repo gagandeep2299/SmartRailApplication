@@ -2,6 +2,7 @@ package com.Projects.SmartRailApplication.booking;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.math.BigDecimal;
@@ -39,13 +40,17 @@ import com.Projects.SmartRailApplication.booking.repository.bookingSeatRepositor
 import com.Projects.SmartRailApplication.booking.repository.seatReservationRepository;
 import com.Projects.SmartRailApplication.booking.service.SeatReservationService;
 import com.Projects.SmartRailApplication.train.Entities.Coach;
+import com.Projects.SmartRailApplication.train.Entities.RouteStop;
 import com.Projects.SmartRailApplication.train.Entities.Seat;
+import com.Projects.SmartRailApplication.train.Entities.Station;
 import com.Projects.SmartRailApplication.train.Entities.train;
 import com.Projects.SmartRailApplication.train.Entities.enums.CoachType;
 import com.Projects.SmartRailApplication.train.Entities.enums.SeatType;
 import com.Projects.SmartRailApplication.train.Entities.enums.TrainStatus;
 import com.Projects.SmartRailApplication.train.Repository.coachRepository;
+import com.Projects.SmartRailApplication.train.Repository.routeStopRepository;
 import com.Projects.SmartRailApplication.train.Repository.seatRepository;
+import com.Projects.SmartRailApplication.train.Repository.stationRepository;
 import com.Projects.SmartRailApplication.train.Repository.trainRepository;
 
 @SpringBootTest
@@ -60,6 +65,8 @@ class SeatReservationConcurrencyTest {
     @Autowired private UserRepository userRepository;
     @Autowired private trainRepository trainRepository;
     @Autowired private coachRepository coachRepository;
+    @Autowired private stationRepository stationRepository;
+    @Autowired private routeStopRepository routeStopRepository;
     @Autowired private seatRepository seatRepository;
     @Autowired private bookingRepository bookingRepository;
     @Autowired private bookingSeatRepository bookingSeatRepository;
@@ -77,7 +84,9 @@ class SeatReservationConcurrencyTest {
         bookingRepository.deleteAll();
         seatRepository.deleteAll();
         coachRepository.deleteAll();
+        routeStopRepository.deleteAll();
         trainRepository.deleteAll();
+        stationRepository.deleteAll();
         userRepository.deleteAll();
 
         User user = new User();
@@ -95,6 +104,11 @@ class SeatReservationConcurrencyTest {
         train.setStatus(TrainStatus.ACTIVE);
         train = trainRepository.saveAndFlush(train);
 
+        Station source = station("SRC-" + UUID.randomUUID());
+        Station destination = station("DST-" + UUID.randomUUID());
+        addStop(train, source, 1L);
+        addStop(train, destination, 3L);
+
         Coach coach = new Coach();
         coach.setTrainId(train);
         coach.setCoachNumber("C-" + UUID.randomUUID());
@@ -108,8 +122,55 @@ class SeatReservationConcurrencyTest {
         seat.setSeatStatus("AVAILABLE");
         seat = seatRepository.saveAndFlush(seat);
 
-        firstBookingSeatId = bookingSeatFor(user, train, seat);
-        secondBookingSeatId = bookingSeatFor(user, train, seat);
+        firstBookingSeatId = bookingSeatFor(user, train, seat, source, destination);
+        secondBookingSeatId = bookingSeatFor(user, train, seat, source, destination);
+    }
+
+    @Test
+    void rejectsAnotherReservationForTheSameBookingSeatEvenAfterPreviousHoldExpired() {
+        ReservationResponse first = seatReservationService.reserveSeat(userId,
+                new ReservationRequest(firstBookingSeatId, journeyDate, 1L, 3L));
+
+        com.Projects.SmartRailApplication.booking.Entities.SeatReservation previous =
+                seatReservationRepository.findById(first.reservationId()).orElseThrow();
+        previous.setStatus(ReservationStatus.EXPIRED);
+        previous.setExpiresAt(null);
+        seatReservationRepository.saveAndFlush(previous);
+
+        assertThrows(BusinessRuleViolationException.class,
+                () -> seatReservationService.reserveSeat(userId,
+                        new ReservationRequest(firstBookingSeatId, journeyDate, 1L, 3L)));
+        assertEquals(1, seatReservationRepository.count(),
+                "A second reservation row must not be created for the same booking seat.");
+    }
+
+    @Test
+    void rejectsJourneyDateThatDoesNotMatchTheBooking() {
+        assertThrows(BusinessRuleViolationException.class,
+                () -> seatReservationService.reserveSeat(userId,
+                        new ReservationRequest(firstBookingSeatId, journeyDate.plusDays(1), 1L, 3L)));
+        assertEquals(0, seatReservationRepository.count());
+    }
+
+    @Test
+    void rejectsStopSequencesThatDoNotMatchTheBookingRoute() {
+        assertThrows(BusinessRuleViolationException.class,
+                () -> seatReservationService.reserveSeat(userId,
+                        new ReservationRequest(firstBookingSeatId, journeyDate, 1L, 2L)));
+        assertEquals(0, seatReservationRepository.count());
+    }
+
+    @Test
+    void rejectsReservationForBookingThatIsNoLongerPendingPayment() {
+        BookingSeat bookingSeat = bookingSeatRepository.findById(firstBookingSeatId).orElseThrow();
+        Booking booking = bookingRepository.findById(bookingSeat.getBookingId().getId()).orElseThrow();
+        booking.setBookingStatus(BookingStatus.CONFIRMED);
+        bookingRepository.saveAndFlush(booking);
+
+        assertThrows(BusinessRuleViolationException.class,
+                () -> seatReservationService.reserveSeat(userId,
+                        new ReservationRequest(firstBookingSeatId, journeyDate, 1L, 3L)));
+        assertEquals(0, seatReservationRepository.count());
     }
 
     @Test
@@ -163,10 +224,12 @@ class SeatReservationConcurrencyTest {
         }
     }
 
-    private Long bookingSeatFor(User user, train train, Seat seat) {
+    private Long bookingSeatFor(User user, train train, Seat seat, Station source, Station destination) {
         Booking booking = new Booking();
         booking.setUser(user);
         booking.setTrain(train);
+        booking.setSourceStation(source);
+        booking.setDestinationStation(destination);
         booking.setTravelDateTime(journeyDate);
         booking.setBookingStatus(BookingStatus.PENDING_PAYMENT);
         booking.setTotalPrice(new BigDecimal("100.00"));
@@ -178,6 +241,24 @@ class SeatReservationConcurrencyTest {
         bookingSeat.setBookingStatus(BookingStatus.PENDING_PAYMENT);
         bookingSeat.setPrice(new BigDecimal("100.00"));
         return bookingSeatRepository.saveAndFlush(bookingSeat).getId();
+    }
+
+    private Station station(String code) {
+        Station station = new Station();
+        station.setCode(code);
+        station.setName(code);
+        station.setState("Test State");
+        station.setCity("Test City");
+        station.setActive(true);
+        return stationRepository.saveAndFlush(station);
+    }
+
+    private void addStop(train train, Station station, Long sequence) {
+        RouteStop stop = new RouteStop();
+        stop.setTrain(train);
+        stop.setStation(station);
+        stop.setStopSequence(sequence);
+        routeStopRepository.saveAndFlush(stop);
     }
 
     private record ReservationAttempt(ReservationResponse response, RuntimeException failure) { }

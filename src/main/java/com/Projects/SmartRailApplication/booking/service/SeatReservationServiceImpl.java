@@ -16,6 +16,8 @@ import com.Projects.SmartRailApplication.booking.dto.ReservationResponse;
 import com.Projects.SmartRailApplication.booking.repository.bookingRepository;
 import com.Projects.SmartRailApplication.booking.repository.bookingSeatRepository;
 import com.Projects.SmartRailApplication.booking.repository.seatReservationRepository;
+import com.Projects.SmartRailApplication.train.Entities.RouteStop;
+import com.Projects.SmartRailApplication.train.Repository.routeStopRepository;
 import com.Projects.SmartRailApplication.train.Repository.seatRepository;
 
 import com.Projects.SmartRailApplication.api.exception.BusinessRuleViolationException;
@@ -31,17 +33,21 @@ public class SeatReservationServiceImpl implements SeatReservationService{
     private final seatRepository seatRepository;
     private final bookingSeatRepository bookingseatRepository;
     private final bookingRepository bookingRepository;
+    private final routeStopRepository routeStopRepository;
     
 
     @Transactional 
-    public ReservationResponse reserveSeat(Long userId,ReservationRequest request){
+    public ReservationResponse reserveSeat(Long userId,ReservationRequest request) throws BusinessRuleViolationException{
 
         BookingSeat bookingSeat = bookingseatRepository.findById(request.bookingSeatId()).orElseThrow(
             ()->new ResourceNotFoundException("Booking seat not found with ID: " + request.bookingSeatId()));
 
-        Booking booking = bookingRepository.findById(bookingSeat.getBookingId().getId())
+        
+        Booking booking = bookingRepository.findByIdForUpdate(bookingSeat.getBookingId().getId())
                 .orElseThrow(() -> new ResourceNotFoundException("Booking not found with ID: " + bookingSeat.getBookingId().getId()));
-
+        if(booking.getBookingStatus() != BookingStatus.PENDING_PAYMENT){
+            throw new BusinessRuleViolationException("Booking is not in a state that allows seat reservation");
+        }
         if (!booking.getUser().getId().equals(userId)) {
             throw new BusinessRuleViolationException("Booking does not belong to the authenticated user");
         }
@@ -49,9 +55,33 @@ public class SeatReservationServiceImpl implements SeatReservationService{
         if(request.journeyDate() ==null ||
             request.fromStopSequence() == null || 
            request.toStopSequence() == null || 
-           request.fromStopSequence()>=request.toStopSequence()){
+           request.fromStopSequence()>=request.toStopSequence() ||
+            request.journeyDate().isBefore(LocalDate.now())){
                 throw new IllegalArgumentException("Invalid journey segment");
            }
+        if(!request.journeyDate().isEqual(booking.getTravelDateTime())){
+            throw new BusinessRuleViolationException("Journey segment is outside the booking range");
+        }
+        RouteStop source = routeStopRepository
+                            .findByTrain_IdAndStation_Id(
+                            booking.getTrain().getId(),
+                            booking.getSourceStation().getId())
+                            .orElseThrow(() -> new BusinessRuleViolationException(
+                            "Booking source is not on the train route"));
+
+        RouteStop destination = routeStopRepository
+            .findByTrain_IdAndStation_Id(
+                booking.getTrain().getId(),
+                booking.getDestinationStation().getId())
+            .orElseThrow(() -> new BusinessRuleViolationException(
+                "Booking destination is not on the train route"));
+
+        if (!request.fromStopSequence().equals(source.getStopSequence())
+                || !request.toStopSequence().equals(destination.getStopSequence())) {
+            throw new BusinessRuleViolationException(
+                "Reservation segment does not match the booking route");
+        }
+        
         
         
         Long seatId = bookingSeat.getSeatId().getId();
@@ -66,6 +96,9 @@ public class SeatReservationServiceImpl implements SeatReservationService{
                                      request.toStopSequence(), ReservationStatus.CONFIRMED, ReservationStatus.HELD, now);
         if(alreadyReserved){
             throw new BusinessRuleViolationException("Seat is not available for the journey");
+        }
+        if(reserveRepository.existsByBookingSeatId(bookingSeat.getId())){
+            throw new BusinessRuleViolationException("Seat reservation already exists for this booking seat");
         }
 
         SeatReservation reservation = new SeatReservation();

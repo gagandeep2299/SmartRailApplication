@@ -130,6 +130,7 @@ public class PaymentExpiryL1Test {
 
         SeatReservation reservation = new SeatReservation();
         reservation.setBookingSeat(bookingSeat);
+        reservation.setSeatId(seat.getId());
         reservation.setJourneyDate(LocalDate.now().plusDays(1));
         reservation.setFromStopSequence(1L);
         reservation.setToStopSequence(2L);

@@ -27,7 +27,7 @@ import com.Projects.SmartRailApplication.train.Entities.Seat;
 import com.Projects.SmartRailApplication.train.Entities.Station;
 import com.Projects.SmartRailApplication.train.Entities.train;
 import com.Projects.SmartRailApplication.train.Repository.*;
-
+import com.Projects.SmartRailApplication.api.exception.ResourceConflictException;
 import com.Projects.SmartRailApplication.api.exception.ResourceNotFoundException;
 import jakarta.persistence.EntityNotFoundException;
 import jakarta.transaction.Transactional;
@@ -90,7 +90,9 @@ public class BookingServiceImpl implements BookingServices {
             Seat seat = seatRepository.findById(seatId).orElseThrow(() -> new ResourceNotFoundException("Seat not found with ID: " + seatId));
             //  if(seat.getSeatStatus().equals(SeatStatus))
             Coach coach = seat.getCoachId();
-            
+            if (!"AVAILABLE".equalsIgnoreCase(seat.getSeatStatus())) {
+                throw new ResourceConflictException("Seat with ID: " + seatId + " is not available for booking");
+            }
             if(!coach.getTrainId().getId().equals(train.getId())) {
                 throw new IllegalArgumentException("Seat with ID: " + seatId + " does not belong to the selected train.");
             }
@@ -115,7 +117,9 @@ public class BookingServiceImpl implements BookingServices {
                 booking.getTotalPrice().add(fare.getFareAmount()));
         }
         
-        booking = bookingRepository.save(booking);
+        Long bookingId = bookingRepository.saveAndFlush(booking).getId();
+
+        booking = bookingRepository.findByIdForUpdate(bookingId).orElseThrow(() -> new ResourceNotFoundException("Booking not found with ID: " + bookingId));
 
         List<BookingSeat> sortedBookingSeats =
         booking.getBookingSeats().stream()

@@ -43,13 +43,17 @@ import com.Projects.SmartRailApplication.booking.repository.bookingSeatRepositor
 import com.Projects.SmartRailApplication.booking.repository.seatReservationRepository;
 import com.Projects.SmartRailApplication.payment.paymentRepository;
 import com.Projects.SmartRailApplication.train.Entities.Coach;
+import com.Projects.SmartRailApplication.train.Entities.RouteStop;
 import com.Projects.SmartRailApplication.train.Entities.Seat;
+import com.Projects.SmartRailApplication.train.Entities.Station;
 import com.Projects.SmartRailApplication.train.Entities.train;
 import com.Projects.SmartRailApplication.train.Entities.enums.CoachType;
 import com.Projects.SmartRailApplication.train.Entities.enums.SeatType;
 import com.Projects.SmartRailApplication.train.Entities.enums.TrainStatus;
 import com.Projects.SmartRailApplication.train.Repository.coachRepository;
+import com.Projects.SmartRailApplication.train.Repository.routeStopRepository;
 import com.Projects.SmartRailApplication.train.Repository.seatRepository;
+import com.Projects.SmartRailApplication.train.Repository.stationRepository;
 import com.Projects.SmartRailApplication.train.Repository.trainRepository;
 import com.auth0.jwt.JWT;
 import com.auth0.jwt.algorithms.Algorithm;
@@ -70,6 +74,8 @@ class UnauthorizedTest {
     @Autowired private UserRepository userRepository;
     @Autowired private trainRepository trainRepository;
     @Autowired private coachRepository coachRepository;
+    @Autowired private stationRepository stationRepository;
+    @Autowired private routeStopRepository routeStopRepository;
     @Autowired private seatRepository seatRepository;
     @Autowired private bookingRepository bookingRepository;
     @Autowired private bookingSeatRepository bookingSeatRepository;
@@ -90,7 +96,9 @@ class UnauthorizedTest {
         bookingRepository.deleteAll();
         seatRepository.deleteAll();
         coachRepository.deleteAll();
+        routeStopRepository.deleteAll();
         trainRepository.deleteAll();
+        stationRepository.deleteAll();
         userRepository.deleteAll();
 
         normalUser = saveUser(Role.USER);
@@ -146,12 +154,11 @@ class UnauthorizedTest {
 
     @Test
     void adminCanPassAdminAuthorizationRule() throws Exception {
-        // StationController currently returns a response without persisting a station;
-        // this request checks the security rule only.
         mockMvc.perform(withBearer(post("/api/v1/stations")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{}"), adminUser))
-                .andExpect(status().isOk());
+                        .content("{\"name\":\"Admin station\",\"code\":\"ADM-1\",\"city\":\"Test City\",\"state\":\"Test State\",\"active\":true}"), adminUser))
+                .andExpect(status().isCreated());
+        assertEquals(1, stationRepository.count());
     }
 
     @Test
@@ -240,9 +247,13 @@ class UnauthorizedTest {
                 Arguments.of(HttpMethod.PUT, "/api/v1/trains/1"),
                 Arguments.of(HttpMethod.PATCH, "/api/v1/trains/1/status?status=ACTIVE"),
                 Arguments.of(HttpMethod.POST, "/api/v1/stations"),
+                Arguments.of(HttpMethod.POST, "/api/v1/users"),
+                Arguments.of(HttpMethod.POST, "/api/v1/mock-payment/charges"),
+                Arguments.of(HttpMethod.POST, "/api/v1/mock-payment/refunds/mock-ref/outcome?outcome=FAILED"),
                 Arguments.of(HttpMethod.PUT, "/api/v1/stations/1"),
                 Arguments.of(HttpMethod.PATCH, "/api/v1/stations/1/status?status=true"),
                 Arguments.of(HttpMethod.POST, "/api/v1/trains/coaches"),
+                Arguments.of(HttpMethod.POST, "/api/v1/coaches/1/seats"),
                 Arguments.of(HttpMethod.POST, "/api/v1/coaches/1/seats"),
                 Arguments.of(HttpMethod.PUT, "/api/v1/coaches/1"),
                 Arguments.of(HttpMethod.DELETE, "/api/v1/coaches/1"),
@@ -297,6 +308,11 @@ class UnauthorizedTest {
         train.setStatus(TrainStatus.ACTIVE);
         train = trainRepository.saveAndFlush(train);
 
+        Station source = createStation("SOURCE-" + UUID.randomUUID());
+        Station destination = createStation("DEST-" + UUID.randomUUID());
+        createRouteStop(train, source, 1L);
+        createRouteStop(train, destination, 3L);
+
         Coach coach = new Coach();
         coach.setTrainId(train);
         coach.setCoachNumber("C-" + UUID.randomUUID());
@@ -313,6 +329,8 @@ class UnauthorizedTest {
         Booking booking = new Booking();
         booking.setUser(owner);
         booking.setTrain(train);
+        booking.setSourceStation(source);
+        booking.setDestinationStation(destination);
         booking.setTravelDateTime(LocalDate.now().plusDays(2));
         booking.setBookingStatus(BookingStatus.PENDING_PAYMENT);
         booking.setTotalPrice(new BigDecimal("100.00"));
@@ -328,6 +346,24 @@ class UnauthorizedTest {
                 .findById(booking.getBookingSeats().get(0).getId())
                 .orElseThrow();
         return new BookingSeatFixture(booking, savedBookingSeat);
+    }
+
+    private Station createStation(String code) {
+        Station station = new Station();
+        station.setCode(code);
+        station.setName(code);
+        station.setState("Test State");
+        station.setCity("Test City");
+        station.setActive(true);
+        return stationRepository.saveAndFlush(station);
+    }
+
+    private void createRouteStop(train train, Station station, Long sequence) {
+        RouteStop stop = new RouteStop();
+        stop.setTrain(train);
+        stop.setStation(station);
+        stop.setStopSequence(sequence);
+        routeStopRepository.saveAndFlush(stop);
     }
 
     private String reservationBody(Long bookingSeatId) {

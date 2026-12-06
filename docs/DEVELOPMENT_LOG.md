@@ -57,9 +57,9 @@ Work:
 - Booking status management.
 
 Current status:
-- Seat locking: Partially completed.
+- Seat locking: Implemented for booking reservation flow; pessimistic booking and seat locks are acquired in the same transaction.
 - Reservation expiry: Implemented.
-- Concurrent booking protection: Requires verification.
+- Concurrent booking protection: Verified for competing requests for the same seat segment.
 
 ### Phase 5 - Payment Integration
 
@@ -101,8 +101,8 @@ Implemented in source:
 - Seat release during cancellation and automatic refund after a successful charge cannot confirm expired holds.
 
 Remaining:
-- Reconcile pending refunds and define failed-refund retry policy.
-- Implement durable provider/outbox recovery before using a real payment gateway.
+- Verify scheduled reconciliation of pending mock refunds and define failed-refund retry policy.
+- Implement provider callbacks, signature verification, and durable recovery before production use.
 - Run refund tests and validate the payment schema migration.
 
 ---
@@ -119,8 +119,8 @@ Remaining:
 | Payment integration | Completed |
 | Payment/booking integration tests | Completed |
 | Reservation expiry | Completed |
-| Seat locking | Partial |
-| Concurrent booking protection | Verify |
+| Seat locking | Implemented for reservation flow |
+| Concurrent booking protection | Verified for same-seat segment conflict |
 | Cancellation | Implemented in source; verification not run |
 | Refund | Mock flow implemented; reconciliation and production recovery incomplete |
 
@@ -205,11 +205,23 @@ Record actual test execution.
 |---|---|---|---|
 | YYYY-MM-DD | Payment integration | Pending record | Add actual result |
 | YYYY-MM-DD | Booking integration | Pending record | Add actual result |
-| YYYY-MM-DD | Concurrent booking | Not verified | Pending |
+| 2026-12-06 | Seat reservation concurrency | 2 tests, 0 failures, 0 errors | Duplicate reservation after expired hold and competing bookings for the same seat segment; PostgreSQL Testcontainers |
 
 ---
 
 ## 7. Development Notes
+
+### 2026-12-06 — Pending mock refund polling
+- Added a scheduled poller for refund rows in `REFUNDED_PENDING`; it checks the mock gateway outside the status-update transaction.
+- Added a locked status updater that applies `REFUNDED` or `FAILED` outcomes idempotently and updates the booking state.
+- Added a mock-only endpoint to simulate a pending refund reaching a terminal outcome. Poll frequency is configurable with `REFUND_POLL_DELAY_MS`.
+- Production provider callbacks, signature checks, durable event deduplication, and recovery after restart are not implemented.
+- Verification: tests/build not run.
+
+### 2026-12-06 — Seat reservation duplicate protection verification
+- Added an integration test that retries reservation for the same booking seat after its prior hold is marked expired; the service rejects the retry and persists no second reservation row.
+- Updated the fixture with route stations/stops required by reservation route validation.
+- Verification: `SeatReservationConcurrencyTest` — 2 tests, 0 failures, 0 errors (PostgreSQL Testcontainers, Java 21 runtime).
 
 ### 2026-11-28 — Booking request validation
 - Activated Jakarta Bean Validation on `bookingController.createBooking`; existing `bookingRequest` constraints now reject missing IDs/date, past travel dates, empty seat lists, and null seat IDs before service/database work.
@@ -246,6 +258,11 @@ Record:
 - Architectural improvements.
 - Lessons learned.
 
+### 2026-12-06 — Profile update authorization correction
+- Removed the service guard that rejected a user's own profile update and removed admin-only matchers that also captured `PUT /api/v1/users`.
+- Kept user creation admin-only and updated the station creation test to expect HTTP 201 Created.
+- Verification: `UnauthorizedTest` passed, 54 tests with 0 failures and 0 errors (PostgreSQL Testcontainers).
+
 ### 2026-11-19 — Train exception handling
 - Replaced duplicate train number and missing-train exceptions with `ResourceConflictException` and `ResourceNotFoundException`.
 - Removed train controller service-call catches so `GlobalExceptionHandler` formats errors; successful responses are unchanged.
@@ -256,8 +273,14 @@ Record:
 
 ## 8. Next Development Priorities
 
-1. Complete seat locking.
-2. Verify concurrent booking protection.
-3. Complete cancellation and refund.
-4. Improve failure handling and idempotency.
+1. Review booking rules and data integrity (roadmap SR-047–060).
+2. Complete cancellation/refund reconciliation and production recovery.
+3. Expand regression and end-to-end testing.
+4. Plan Redis and Kafka work after the core workflow review.
 5. Improve observability and deployment readiness.
+
+### 2026-12-06 — Phase 5 Kafka assessment
+- Inspected the current booking/payment flow, transaction boundaries, Maven dependencies, application properties, Docker Compose, and existing architecture/status documentation.
+- Confirmed Kafka is not currently integrated: no Kafka dependency, broker service/configuration, producer, consumer, topic, event class, or Kafka tests were found.
+- Recorded the planned booking-confirmation event flow in `docs/ARCHITECTURE.md` and `docs/PROJECT_STATUS.md`. The proposed first version uses an `AFTER_COMMIT` transaction event listener and calls out the delivery gap versus a transactional outbox.
+- Kafka remains Planned. No source, tests, Maven configuration, or Docker configuration were changed; no tests/build were run.

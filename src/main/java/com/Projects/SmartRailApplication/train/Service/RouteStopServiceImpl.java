@@ -41,6 +41,9 @@ public class RouteStopServiceImpl implements RouteStopService {
             && routeStopRequest.getArrivalTime().isAfter(routeStopRequest.getDepartureTime())) {
             throw new IllegalArgumentException("Invalid arrival/departure time format.");
         }
+        if (routeStopRequest.getStopSequence() == null || routeStopRequest.getStopSequence() <= 0) {
+            throw new IllegalArgumentException("Stop sequence must be positive");
+        }
         RouteStop routeStop = new RouteStop();
         routeStop.setTrain(train);
         routeStop.setStation(station);

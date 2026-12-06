@@ -53,6 +53,9 @@ public class securityConfig {
                 .requestMatchers(HttpMethod.DELETE,"/api/v1/fares/**").hasRole(Role.ADMIN.name())
                 .requestMatchers(HttpMethod.PUT,"/api/v1/route-stops/**").hasRole(Role.ADMIN.name())
                 .requestMatchers(HttpMethod.DELETE,"/api/v1/route-stops/**").hasRole(Role.ADMIN.name())
+                .requestMatchers(HttpMethod.POST, "/api/v1/coaches/**").hasRole(Role.ADMIN.name())
+                .requestMatchers(HttpMethod.POST, "/api/v1/users").hasRole(Role.ADMIN.name())
+                .requestMatchers("/api/v1/mock-payment/**").hasRole(Role.ADMIN.name())
                 //.requestMatchers("/api/v1/*").permitAll() // added for testing purposes, remove this line in production
                 .anyRequest().authenticated()
             )

@@ -18,6 +18,10 @@ import jakarta.persistence.LockModeType;
 public interface paymentRepository extends JpaRepository<payment, Long> {
     boolean existsByIdempotencyKey(String key);
 
+
+    @Query ("SELECT p FROM payment p WHERE p.originalPayment IS NOT NULL AND p.paymentStatus = :status")
+    List<payment> findRefundsByStatus(@Param("status") PaymentStatus status);
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT p FROM payment p WHERE p.id = :id")
     Optional<payment> findByIdForUpdate(@Param("id") Long id);

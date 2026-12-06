@@ -85,4 +85,12 @@ public interface seatReservationRepository extends JpaRepository<SeatReservation
     Optional<SeatReservation> findByBookingSeatIdForUpdate(
         @Param("bookingSeatId") Long bookingSeatId
     );
+
+
+    @Query ("""
+        SELECT CASE WHEN COUNT(r) > 0 THEN true ELSE false END
+        FROM SeatReservation r
+        WHERE r.bookingSeat.id = :bookingSeatId
+    """)
+    boolean existsByBookingSeatId(Long bookingSeatId);
 }
